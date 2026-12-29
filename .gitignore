@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+.pytest_cache/
+
+# local clips and calibration
+*.mp4
+*.mov
+*_track.png
+!examples/*_track.png
+calibration.json
