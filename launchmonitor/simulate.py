@@ -12,7 +12,7 @@ W, H = 1920, 1080
 
 def simulate(ball_speed, launch_deg, spin_rpm=3000, *, fps=240, exposure=1 / 2000, distance=3.0,
              width_m=3.5, offline_deg=0.0, roll_deg=0.0, readout_ms=0.0, left_handed=False,
-             noise=3.0, distortion=0.0, seed=0,
+             noise=3.0, distortion=0.0, ball_shade=240, seed=0,
              before=16, after=30):
     """Return (frames, calibration). The camera faces the ball's line, `distance` metres away."""
     rng = np.random.default_rng(seed)
@@ -103,7 +103,7 @@ def simulate(ball_speed, launch_deg, spin_rpm=3000, *, fps=240, exposure=1 / 200
             cv2.line(img, tuple(int(c) for c in pts[3]), (int(hx), int(hy)), 110, 4, cv2.LINE_AA)
         t = when(ball_at)
         world = [ball_at(t + e) for e in np.linspace(0, exposure, 15)]
-        paint(img, [project(p) for p in world], [RADIUS * f / (distance + p[2]) for p in world], 240)
+        paint(img, [project(p) for p in world], [RADIUS * f / (distance + p[2]) for p in world], ball_shade)
         gy, gx = rng.integers(0, 64, 2)
         img = cv2.GaussianBlur(img, (3, 3), 0) + grain[gy:gy + H, gx:gx + W]
         frames.append(np.clip(img, 0, 255).astype(np.uint8))

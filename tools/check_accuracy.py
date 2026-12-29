@@ -12,6 +12,7 @@ SHOTS = [(165, 11, 2600), (140, 13, 2800), (120, 16, 7000), (100, 22, 8000), (80
 SETUPS = {
     "normal": {}, "camera tilted 3 deg": dict(roll_deg=3), "left-handed": dict(left_handed=True),
     "120 fps": dict(fps=120), "slow shutter 1/500": dict(exposure=1 / 500), "noisy": dict(noise=8),
+    "slow shutter 1/250": dict(exposure=1 / 250), "dull ball, 1/500": dict(exposure=1 / 500, ball_shade=160),
     "5 deg offline": dict(offline_deg=5), "5 deg offline, other way": dict(offline_deg=-5),
     "10 deg offline": dict(offline_deg=10), "lens bends image 1%": dict(distortion=-0.01),
     "distance typed 10% wrong, 5 offline": dict(offline_deg=5),

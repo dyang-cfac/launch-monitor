@@ -27,7 +27,7 @@ You need a phone that films 240 frames per second (120 works), a tripod, a tape 
 1. Put the phone on the tripod, landscape, about 10 ft (3 m) from the ball, facing the golfer's chest and square to the target line. Set it level, about 2 ft high. Nobody should stand between the ball and the target.
 2. Frame it so the ball sits near one side, with 8 ft or more of clear view on the target side. Use the normal 1x lens, not the ultra-wide.
 3. Lay the stick flat along the target line, right by the ball, for the first clip. Measure the stick, and the distance from phone to ball line.
-4. Film in bright daylight. A dark background such as trees or a hedge helps, because a white ball fades into bright sky. Lock focus and exposure if the phone allows it.
+4. Film in bright daylight. A dark background such as trees or a hedge helps, because a white ball fades into bright sky. Lock focus and exposure if the phone allows it. If you can set the shutter, use 1/1000 s or faster.
 5. Start recording with the ball already in place. One shot per clip.
 6. Copy over the **original** slow-motion file. Shared or edited copies are often converted to 30 frames per second, and the program will refuse those.
 
@@ -53,6 +53,7 @@ Simulated accuracy, from `tools/check_accuracy.py` (6 shots per setup, 45 to 165
 Real clips will be worse than this. The simulator shares its flight physics with the measuring code, and real grass, light and phones are messier. Known limits:
 
 - **Calibration passes straight through.** Measuring the stick 1% wrong makes speed 1% wrong.
+- **Blur.** Clips where the ball smears past 6 times its width, or is missing from too many frames, are rejected with a reason. Milder blur gives a warning. In simulation the worst speed error that got through was 2%, with a dull ball at 1/350 s.
 - **Rolling shutter.** Phones read the picture row by row. This is the largest simulated error. Once the phone's readout time is known, pass it with `--readout-ms`.
 - **Carry uses a guessed spin.** The camera does not measure spin, so spin comes from tour averages for that club. The program prints the range carry could fall in. Amateur spin can differ by more than that range covers.
 - **Flight model.** Against 23 Trackman 2023 tour averages it is off by 3.6 yd on average and 12 yd at worst (PGA driver, 12 yd short). The model was fitted to those same numbers. Fitted on one tour and checked on the other, the average error is 3.5 to 6 yd.

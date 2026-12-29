@@ -46,6 +46,24 @@ def test_uneven_frame_times_are_read_from_the_file(tmp_path):
     assert measure(Clip(gap), cal).launch.ball_speed / MPH == pytest.approx(120, rel=0.01)
 
 
+def test_moderate_blur_is_measured_with_a_warning(tmp_path):
+    path, cal = shoot(tmp_path, 190, 11, exposure=1 / 450)
+    track = measure(Clip(path), cal)
+    assert track.launch.ball_speed / MPH == pytest.approx(190, rel=0.01)
+    assert any("blurry" in w for w in track.launch.warnings)
+
+
+@pytest.mark.parametrize("mph,kw,message", [
+    (190, dict(exposure=1 / 250), "too blurry"),
+    (120, dict(exposure=1 / 250, ball_shade=150, noise=6, seed=24), "blurr"),
+    (175, dict(exposure=1 / 250, ball_shade=190, noise=6, seed=23), "blurr"),
+])
+def test_blurry_clip_is_rejected(tmp_path, mph, kw, message):
+    path, cal = shoot(tmp_path, mph, 11, 2600, **kw)
+    with pytest.raises(MeasureError, match=message):
+        measure(Clip(path), cal)
+
+
 def test_no_shot_gives_a_clear_error(tmp_path):
     frames, cal = simulate(120 * MPH, 16)
     path = tmp_path / "still.mp4"

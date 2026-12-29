@@ -21,6 +21,8 @@ from .launch import Launch
 
 BALL_MM = 42.67
 MIN_FPS = 100
+MAX_SMEAR = 6.0         # reject a ball streak longer than this many ball widths
+WARN_SMEAR = 3.5
 FRAMES_AFTER = 40       # how far past impact to look for the ball
 
 
@@ -61,8 +63,16 @@ class Calibration:
     def to_metres(self, pts):
         """Pixels to metres from the image centre, x right and y up, camera tilt removed."""
         pts = (np.asarray(pts, float) - [self.width / 2, self.height / 2]) * [1, -1] * self.mm_per_px / 1000
+        return pts @ self._turn()
+
+    def to_pixels(self, metres):
+        """The reverse of to_metres."""
+        pts = np.asarray(metres, float) @ self._turn().T
+        return pts * 1000 / self.mm_per_px * [1, -1] + [self.width / 2, self.height / 2]
+
+    def _turn(self):
         a = -math.radians(self.level_deg)
-        return pts @ np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+        return np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
 
 
 class Clip:
@@ -100,6 +110,7 @@ class Track:
     frames_used: list
     fit_error_mm: float
     offline_deg: float      # + = away from the camera; rough
+    smear: float            # ball streak length, in ball widths (1 = sharp)
 
 
 def find_resting_balls(grey, ball_px):
@@ -157,22 +168,26 @@ def _moving_blobs(frames, k, ball_px):
     others = [frames[j] for j in (k - 3, k - 2, k + 2, k + 3) if 0 <= j < len(frames)]
     background = _median(others)
     diff = cv2.GaussianBlur(cv2.absdiff(frames[k], background), (3, 3), 0)
+    n = max(3, int(ball_px * 0.4) | 1)
+    joiner = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n))
     found = []
     for thresh in (14, 28, 50):
         _, mask = cv2.threshold(diff, thresh, 255, cv2.THRESH_BINARY)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, joiner)      # a faint streak can break up
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
         for m in range(1, n):
             x, y, w, h, area = stats[m]
-            if not 0.3 * ball_px ** 2 < area < 5 * ball_px ** 2 or max(w, h) > 5 * ball_px:
+            if not 0.3 * ball_px ** 2 < area < 14 * ball_px ** 2 or max(w, h) > 13 * ball_px:
                 continue
             if x == 0 or y == 0 or x + w == diff.shape[1] or y + h == diff.shape[0]:
                 continue                                    # cut off by the frame edge
             ys, xs = np.nonzero(labels[y:y + h, x:x + w] == m)
-            width = 4 * math.sqrt(max(np.linalg.eigvalsh(np.cov(xs, ys))[0], 0))
+            narrow, wide = np.maximum(np.linalg.eigvalsh(np.cov(xs, ys)), 0)
+            width, length = 4 * math.sqrt(narrow), math.sqrt(12 * wide)
             if not 0.5 < width / ball_px < 1.6:
                 continue
             weight = diff[y + ys, x + xs].astype(float)
-            found.append((x + np.average(xs, weights=weight), y + np.average(ys, weights=weight)))
+            found.append((x + np.average(xs, weights=weight), y + np.average(ys, weights=weight), length))
     return found
 
 
@@ -254,6 +269,15 @@ def _fit_launch(obs, keep, tee, t_impact, distance):
     return keep, q, err[keep]
 
 
+def _frames_in_view(q, times, side, cal, tee_px, smear):
+    """How many frames should show the ball whole and clear of the tee, going by the fit."""
+    px = cal.to_pixels(_predict(q, times, side, cal.distance_m))
+    edge = (smear / 2 + 1) * cal.ball_px
+    inside = np.all((px > edge) & (px < np.array([cal.width, cal.height]) - edge), axis=1)
+    clear = np.linalg.norm(px - tee_px, axis=1) > 2.5 * cal.ball_px
+    return int(np.sum(inside & clear & (times > q[0] / 1000)))
+
+
 def measure(clip: Clip, cal: Calibration, readout_ms=0.0) -> Track:
     """readout_ms: time the sensor takes to read top row to bottom row (rolling shutter)."""
     first = [(t, g) for _, t, g in clip.frames(stop=12)]
@@ -282,11 +306,11 @@ def measure(clip: Clip, cal: Calibration, readout_ms=0.0) -> Track:
         t_impact = got[impact - start][1] + readout_ms / 1000 * ball[1] / h
         obs = []
         for k in range(impact - start + 1, len(got)):
-            for x, y in _moving_blobs(frames, k, cal.ball_px):
+            for x, y, length in _moving_blobs(frames, k, cal.ball_px):
                 if math.hypot(x - ball[0], y - ball[1]) < 2.5 * cal.ball_px:
                     continue                    # still touching the club head, so not trustworthy
                 mx, my = cal.to_metres([x, y])
-                obs.append((got[k][0], got[k][1] + readout_ms / 1000 * y / h, mx, my, x, y))
+                obs.append((got[k][0], got[k][1] + readout_ms / 1000 * y / h, mx, my, x, y, length))
         if len(obs) < 3 or len(obs) > 1500:
             continue
         obs = np.array(obs)
@@ -296,15 +320,34 @@ def measure(clip: Clip, cal: Calibration, readout_ms=0.0) -> Track:
             continue
         fit = _fit_launch(obs, keep, tee, t_impact, cal.distance_m)
         if best is None or len(fit[0]) > len(best[0][0]):
-            best = (fit, obs, impact, ball)
+            best = (fit, obs, impact, ball, np.array([t for _, t, _ in got[impact - start + 1:]]) - t_impact)
     if best is None:
         raise MeasureError(
             f"Found {len(balls)} possible ball(s) at rest but no clean ball flight. "
-            "The ball needs to be visible for at least 3 frames after impact.")
+            "The ball needs to be visible for at least 3 frames after impact, and not badly blurred: "
+            "use a shutter of 1/1000 s or faster.")
 
-    (keep, q, err), obs, impact, ball = best
+    (keep, q, err), obs, impact, ball, times = best
     speed, angle, offline = (float(c) for c in q[3:6])
+    smear = float(np.median(obs[keep, 6])) / cal.ball_px
+    if smear > MAX_SMEAR:
+        raise MeasureError(
+            f"The ball is too blurry: it smears to {smear:.0f} times its width in each frame. "
+            f"The shutter was about 1/{speed / (smear * BALL_MM / 1000):.0f} s; use 1/1000 s or faster, "
+            "or film in brighter light.")
+
+    side = 1 if obs[keep[-1], 2] > obs[keep[0], 2] else -1
+    expected = _frames_in_view(q, times, side, cal, ball[:2], smear)
+    if len(keep) <= 6 and len(keep) < 0.7 * expected:
+        raise MeasureError(
+            f"The ball was only clear in {len(keep)} of the {expected} frames it should be in, so the numbers "
+            "can't be trusted. It is probably too blurry or blends into the background: use a shutter of "
+            "1/1000 s or faster, brighter light, or a darker background.")
+
     warnings = []
+    if smear > WARN_SMEAR:
+        warnings.append(f"The ball is blurry ({smear:.0f} times its width in each frame), so expect more error. "
+                        "Use a faster shutter, 1/1000 s or better.")
     if len(keep) < 5:
         warnings.append(f"Only {len(keep)} frames had a usable ball, so expect more error. "
                         "Move the camera back or put the ball nearer the edge of the frame.")
@@ -318,7 +361,7 @@ def measure(clip: Clip, cal: Calibration, readout_ms=0.0) -> Track:
     if fit_mm > 6:
         warnings.append(f"The ball positions are scattered ({fit_mm:.0f} mm). Check the picture.")
     return Track(Launch(speed, angle, None, warnings), ball[:2],
-                 [tuple(q) for q in obs[keep, 4:6]], impact, [int(f) for f in obs[keep, 0]], fit_mm, offline)
+                 [tuple(q) for q in obs[keep, 4:6]], impact, [int(f) for f in obs[keep, 0]], fit_mm, offline, smear)
 
 
 def draw_track(clip: Clip, track: Track, path):
